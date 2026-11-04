@@ -27,6 +27,7 @@ mod catpaw;
 mod js;
 mod mcode;
 mod qodercn;
+mod workbuddy_ai;
 
 pub(crate) use mcode::{
     is_runtime_history as is_mcode_runtime_history,
@@ -53,6 +54,10 @@ const CLIENTS: &[Client] = &[
     Client {
         id: qodercn::CLIENT_ID,
         parse: |scope| qodercn::parse(scope.home_dir, scope.use_env_roots),
+    },
+    Client {
+        id: workbuddy_ai::CLIENT_ID,
+        parse: |scope| workbuddy_ai::parse(scope.home_dir),
     },
 ];
 
