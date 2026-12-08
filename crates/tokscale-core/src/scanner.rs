@@ -946,14 +946,26 @@ fn join_native_path(root: &std::path::Path, relative: &str) -> std::path::PathBu
 /// differently named providers with their own roots. Restrict discovery to the
 /// single provider-home level and its known conversations directory, rather
 /// than recursing through the much larger brain/transcript trees underneath.
-fn discover_t3_antigravity_cli_conversation_roots(home_dir: &str) -> Vec<PathBuf> {
-    let providers_dir = join_native_path(Path::new(home_dir), ".t3/userdata/providers/antigravity");
+fn discover_t3_antigravity_cli_conversation_roots(
+    home_dir: &str,
+    use_env_roots: bool,
+) -> Vec<PathBuf> {
+    let configured = use_env_roots
+        .then(|| std::env::var("T3CODE_HOME").ok())
+        .flatten();
+    let t3_home = match configured.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() => match value.strip_prefix("~\\") {
+            Some(relative) => Path::new(home_dir).join(relative),
+            None => expand_tilde_path_with_home(value, home_dir),
+        },
+        _ => Path::new(home_dir).join(".t3"),
+    };
+    let providers_dir = join_native_path(&t3_home, "userdata/providers/antigravity");
     let Ok(providers) = std::fs::read_dir(providers_dir) else {
         return Vec::new();
     };
     let mut roots = providers
         .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| join_native_path(&entry.path(), "antigravity-acp/conversations"))
         .filter(|path| path.is_dir())
         .collect::<Vec<_>>();
@@ -970,7 +982,7 @@ pub fn built_in_extra_scan_paths_for(
 
     if enabled.contains(&ClientId::AntigravityCli) {
         paths.extend(
-            discover_t3_antigravity_cli_conversation_roots(home_dir)
+            discover_t3_antigravity_cli_conversation_roots(home_dir, use_env_roots)
                 .into_iter()
                 .map(|path| (ClientId::AntigravityCli, path)),
         );
@@ -6407,8 +6419,9 @@ mod tests {
     #[test]
     #[serial]
     fn test_scan_all_clients_with_scanner_settings_discovers_t3_antigravity_conversation_roots() {
-        let mut env = EnvGuard::capture(&["TOKSCALE_EXTRA_DIRS", "GEMINI_CLI_HOME"]);
+        let mut env = EnvGuard::capture(&["TOKSCALE_EXTRA_DIRS", "GEMINI_CLI_HOME", "T3CODE_HOME"]);
         env.remove("TOKSCALE_EXTRA_DIRS");
+        env.remove("T3CODE_HOME");
         let dir = TempDir::new().unwrap();
         let home = dir.path();
         env.set("GEMINI_CLI_HOME", home.join(".gemini"));
@@ -6458,6 +6471,31 @@ mod tests {
                 .iter()
                 .all(|(client, _)| *client != ClientId::AntigravityCli)
         );
+    }
+
+    #[test]
+    #[serial]
+    fn t3_antigravity_conversation_roots_respect_the_configured_home() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path();
+        let make_root = |t3_home: &str| {
+            let root = home
+                .join(t3_home)
+                .join("userdata/providers/antigravity/profile/antigravity-acp/conversations");
+            fs::create_dir_all(&root).unwrap();
+            root
+        };
+        let default = make_root(".t3");
+        let configured = make_root("custom profiles");
+        let mut env = EnvGuard::capture(&["T3CODE_HOME"]);
+        env.set("T3CODE_HOME", " ~/custom profiles ");
+        let scan = |use_env_roots| {
+            discover_t3_antigravity_cli_conversation_roots(home.to_str().unwrap(), use_env_roots)
+        };
+        assert_eq!(scan(true), vec![configured]);
+        assert_eq!(scan(false), vec![default.clone()]);
+        env.set("T3CODE_HOME", " ");
+        assert_eq!(scan(true), vec![default]);
     }
 
     #[test]
